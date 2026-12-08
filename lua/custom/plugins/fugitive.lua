@@ -1,6 +1,6 @@
 vim.pack.add {
   'https://github.com/tpope/vim-fugitive',
-  'https://github.com/sindrets/diffview.nvim',
+  'https://github.com/dlyongemallo/diffview-plus.nvim',
 }
 require('diffview').setup {}
 vim.keymap.set('n', '<leader>gs', '<cmd>Git<cr>', { desc = '[G]it [S]tatus' })
