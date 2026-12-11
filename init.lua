@@ -167,6 +167,10 @@ do
   -- Minimal number of screen lines to keep above and below the cursor.
   vim.o.scrolloff = 10
 
+  -- Single global statusline across splits & hide trailing ~ end-of-buffer markers
+  vim.o.laststatus = 3
+  vim.opt.fillchars:append { eob = ' ' }
+
   -- if performing an operation that would fail due to unsaved changes in the buffer (like `:q`),
   -- instead raise a dialog asking if you wish to save the current file(s)
   -- See `:help 'confirm'`
@@ -493,18 +497,152 @@ do
   -- - sr)'  - [S]urround [R]eplace [)] [']
   require('mini.surround').setup()
 
-  -- Simple and easy statusline.
-  --  You could remove this setup call if you don't like it,
-  --  and try some other statusline plugin
+  -- Global statusline (mini.statusline): sleek single bar, delegates to buffer-local
+  -- `vim.b.q_statusline` when focused inside q.nvim panes.
   local statusline = require 'mini.statusline'
-  -- Set `use_icons` to true if you have a Nerd Font
-  statusline.setup { use_icons = vim.g.have_nerd_font }
 
-  -- You can configure sections in the statusline by overriding their
-  -- default behavior. For example, here we set the section for
-  -- cursor location to LINE:COLUMN
-  ---@diagnostic disable-next-line: duplicate-set-field
-  statusline.section_location = function() return '%2l:%-2v' end
+  local function style_statusline_hl()
+    local function get_hex(name, attr, fallback)
+      local ok, hl = pcall(vim.api.nvim_get_hl, 0, { name = name, link = false })
+      if ok and hl and hl[attr] then return string.format('#%06x', hl[attr]) end
+      return fallback
+    end
+    local function blend(fg, bg, alpha)
+      local function rgb(h)
+        h = h:gsub('^#', '')
+        return tonumber(h:sub(1, 2), 16) or 0, tonumber(h:sub(3, 4), 16) or 0, tonumber(h:sub(5, 6), 16) or 0
+      end
+      local r1, g1, b1 = rgb(fg)
+      local r2, g2, b2 = rgb(bg)
+      return string.format(
+        '#%06x',
+        math.floor(r1 * alpha + r2 * (1 - alpha) + 0.5) * 65536
+          + math.floor(g1 * alpha + g2 * (1 - alpha) + 0.5) * 256
+          + math.floor(b1 * alpha + b2 * (1 - alpha) + 0.5)
+      )
+    end
+    local bg = get_hex('RenderMarkdownCode', 'bg', get_hex('CursorLine', 'bg', get_hex('NormalFloat', 'bg', get_hex('Normal', 'bg', '#1e1e2e'))))
+    local fg = get_hex('Normal', 'fg', '#cdd6f4')
+    local muted = get_hex('Comment', 'fg', '#6c7086')
+    local blue = get_hex('DiagnosticInfo', 'fg', '#89b4fa')
+    local green = get_hex('DiagnosticOk', 'fg', '#a6e3a1')
+    local purple = get_hex('Special', 'fg', '#cba6f7')
+    local amber = get_hex('DiagnosticWarn', 'fg', '#f9e2af')
+    local red = get_hex('DiagnosticError', 'fg', '#f38ba8')
+    local bar_bg = bg
+
+    vim.api.nvim_set_hl(0, 'StatusLine', { fg = fg, bg = bar_bg })
+    vim.api.nvim_set_hl(0, 'StatusLineNC', { fg = muted, bg = bar_bg })
+    vim.api.nvim_set_hl(0, 'MiniStatuslineDevinfo', { fg = fg, bg = bar_bg })
+    vim.api.nvim_set_hl(0, 'MiniStatuslineFilename', { fg = fg, bg = bar_bg })
+    vim.api.nvim_set_hl(0, 'MiniStatuslineFileinfo', { fg = muted, bg = bar_bg })
+    vim.api.nvim_set_hl(0, 'MiniStatuslineInactive', { fg = muted, bg = bar_bg })
+    vim.api.nvim_set_hl(0, 'MiniStatuslineModeNormal', { fg = blue, bg = blend(blue, bg, 0.22), bold = true })
+    vim.api.nvim_set_hl(0, 'MiniStatuslineModeInsert', { fg = green, bg = blend(green, bg, 0.22), bold = true })
+    vim.api.nvim_set_hl(0, 'MiniStatuslineModeVisual', { fg = purple, bg = blend(purple, bg, 0.22), bold = true })
+    vim.api.nvim_set_hl(0, 'MiniStatuslineModeCommand', { fg = amber, bg = blend(amber, bg, 0.22), bold = true })
+    vim.api.nvim_set_hl(0, 'MiniStatuslineModeReplace', { fg = red, bg = blend(red, bg, 0.22), bold = true })
+    vim.api.nvim_set_hl(0, 'MiniStatuslineModeOther', { fg = fg, bg = blend(muted, bg, 0.25), bold = true })
+
+    -- AstroNvim-style git, diagnostic, and LSP accent groups on the statusline
+    vim.api.nvim_set_hl(0, 'StatusGitBranch', { fg = purple, bg = bar_bg, bold = true })
+    vim.api.nvim_set_hl(0, 'StatusGitAdd', { fg = green, bg = bar_bg })
+    vim.api.nvim_set_hl(0, 'StatusGitChange', { fg = amber, bg = bar_bg })
+    vim.api.nvim_set_hl(0, 'StatusGitDelete', { fg = red, bg = bar_bg })
+    vim.api.nvim_set_hl(0, 'StatusDiagError', { fg = red, bg = bar_bg })
+    vim.api.nvim_set_hl(0, 'StatusDiagWarn', { fg = amber, bg = bar_bg })
+    vim.api.nvim_set_hl(0, 'StatusDiagInfo', { fg = blue, bg = bar_bg })
+    vim.api.nvim_set_hl(0, 'StatusLsp', { fg = green, bg = bar_bg })
+    vim.api.nvim_set_hl(0, 'StatusMod', { fg = amber, bg = bar_bg, bold = true })
+  end
+
+  local function section_git_astro()
+    local gs = vim.b.gitsigns_status_dict
+    if not gs or not gs.head or gs.head == '' then return '' end
+    local parts = { string.format('%%#StatusGitBranch#  %s ', gs.head) }
+    if gs.added and gs.added > 0 then table.insert(parts, string.format('%%#StatusGitAdd#+%d ', gs.added)) end
+    if gs.changed and gs.changed > 0 then table.insert(parts, string.format('%%#StatusGitChange#~%d ', gs.changed)) end
+    if gs.removed and gs.removed > 0 then table.insert(parts, string.format('%%#StatusGitDelete#-%d ', gs.removed)) end
+    return table.concat(parts)
+  end
+
+  local function section_diag_astro()
+    local counts = vim.diagnostic.count(0)
+    local parts = {}
+    local errs = counts[vim.diagnostic.severity.ERROR] or 0
+    local warns = counts[vim.diagnostic.severity.WARN] or 0
+    local infos = (counts[vim.diagnostic.severity.INFO] or 0) + (counts[vim.diagnostic.severity.HINT] or 0)
+    if errs > 0 then table.insert(parts, string.format('%%#StatusDiagError# %d ', errs)) end
+    if warns > 0 then table.insert(parts, string.format('%%#StatusDiagWarn# %d ', warns)) end
+    if infos > 0 then table.insert(parts, string.format('%%#StatusDiagInfo# %d ', infos)) end
+    return table.concat(parts)
+  end
+
+  local function section_lsp_astro()
+    local clients = vim.lsp.get_clients { bufnr = 0 }
+    if not clients or #clients == 0 then return '' end
+    local names = {}
+    for _, c in ipairs(clients) do
+      if c.name and c.name ~= '' then table.insert(names, c.name) end
+    end
+    if #names == 0 then return '' end
+    return string.format('%%#StatusLsp# %s  ', table.concat(names, ','))
+  end
+
+  statusline.setup {
+    use_icons = vim.g.have_nerd_font,
+    content = {
+      active = function()
+        if type(vim.b.q_statusline) == 'function' then
+          local ok, res = pcall(vim.b.q_statusline)
+          if ok and res and res ~= '' then return res end
+        end
+
+        local mode, mode_hl = statusline.section_mode { trunc_width = 60 }
+        local git_str = section_git_astro()
+        local diag_str = section_diag_astro()
+        local lsp_str = section_lsp_astro()
+
+        local filename = vim.fn.expand '%:~:.'
+        if filename == '' then filename = '[No Name]' end
+        local mod_str = vim.bo.modified and ' %#StatusMod#●' or ''
+        local ro_str = vim.bo.readonly and ' %#StatusDiagWarn#' or ''
+
+        local ft = vim.bo.filetype
+        local ft_str = ''
+        if ft ~= '' then
+          local ok_icons, mini_icons = pcall(require, 'mini.icons')
+          if ok_icons then
+            local icon = mini_icons.get('filetype', ft)
+            ft_str = string.format('%%#MiniStatuslineFileinfo#%s %s  ', icon or '', ft)
+          else
+            ft_str = string.format('%%#MiniStatuslineFileinfo#%s  ', ft)
+          end
+        end
+
+        local loc = string.format('%d:%d  %%P', vim.fn.line '.', vim.fn.col '.')
+
+        return table.concat {
+          string.format('%%#%s# %s %%#StatusLine#', mode_hl, mode:upper()),
+          git_str,
+          '%<',
+          string.format('%%#MiniStatuslineFilename# %s%s%s ', filename, mod_str, ro_str),
+          diag_str,
+          '%=',
+          lsp_str,
+          ft_str,
+          string.format('%%#%s# %s ', mode_hl, loc),
+        }
+      end,
+    },
+  }
+
+  local sl_group = vim.api.nvim_create_augroup('GlobalStatuslineStyle', { clear = true })
+  vim.api.nvim_create_autocmd({ 'ColorScheme', 'UIEnter', 'FocusGained' }, {
+    group = sl_group,
+    callback = function() vim.schedule(style_statusline_hl) end,
+  })
+  style_statusline_hl()
 
   -- ... and there is more!
   --  Check out: https://github.com/nvim-mini/mini.nvim
@@ -577,10 +715,92 @@ do
 
   -- See `:help telescope.builtin`
   local builtin = require 'telescope.builtin'
+
+  -- Prepend oil.nvim-matching git status signs (~, +, -, ?, !) to Telescope find_files entries.
+  local function find_files_with_git(opts)
+    opts = opts or {}
+    local cwd = vim.fs.normalize(opts.cwd or vim.uv.cwd() or '')
+    local status_by_abs = {}
+
+    local sign_meta = {
+      ['?'] = { text = '?', hl = 'DiagnosticInfo' },
+      ['A'] = { text = '+', hl = 'DiagnosticOk' },
+      ['D'] = { text = '-', hl = 'DiagnosticError' },
+      ['M'] = { text = '~', hl = 'DiagnosticWarn' },
+      ['U'] = { text = '!', hl = 'DiagnosticError' },
+    }
+    local function classify(xy)
+      if xy == '??' then return '?' end
+      if xy:find 'U' or xy == 'AA' or xy == 'DD' then return 'U' end
+      if xy:find 'M' or xy:find 'R' or xy:find 'C' then return 'M' end
+      if xy:find 'D' then return 'D' end
+      if xy:find 'A' then return 'A' end
+      return nil
+    end
+
+    local root_res = vim.system({ 'git', '-C', cwd, 'rev-parse', '--show-toplevel' }, { text = true }):wait()
+    if root_res.code == 0 then
+      local repo_root = vim.fs.normalize(vim.trim(root_res.stdout or ''))
+      local st_res = vim.system({ 'git', '-C', repo_root, 'status', '--porcelain', '--untracked-files=all', '-z' }, { text = false }):wait()
+      if st_res.code == 0 and st_res.stdout then
+        local raw = st_res.stdout
+        local i, len = 1, #raw
+        while i <= len do
+          local nul = raw:find('\0', i, true)
+          if not nul then break end
+          local item = raw:sub(i, nul - 1)
+          i = nul + 1
+          if #item >= 4 then
+            local xy = item:sub(1, 2)
+            local rel = item:sub(4)
+            if xy:sub(1, 1) == 'R' or xy:sub(1, 1) == 'C' then
+              local next_nul = raw:find('\0', i, true)
+              if next_nul then i = next_nul + 1 end
+            end
+            local st = classify(xy)
+            if st then status_by_abs[repo_root .. '/' .. rel] = sign_meta[st] end
+          end
+        end
+      end
+    end
+
+    if next(status_by_abs) ~= nil then
+      local base_maker = require('telescope.make_entry').gen_from_file(opts)
+      opts.entry_maker = function(line)
+        local entry = base_maker(line)
+        if not entry then return nil end
+        local abs = vim.fs.normalize(entry.path or (cwd .. '/' .. entry.value))
+        local meta = status_by_abs[abs]
+        local orig_display = entry.display
+        entry.display = function(e)
+          local text, hl
+          if type(orig_display) == 'function' then
+            text, hl = orig_display(e)
+          else
+            text = tostring(orig_display or e.value or '')
+          end
+          local prefix = meta and (meta.text .. ' ') or '  '
+          local shift = #prefix
+          local shifted = {}
+          if meta then table.insert(shifted, { { 0, #meta.text }, meta.hl }) end
+          if type(hl) == 'table' then
+            for _, h in ipairs(hl) do
+              table.insert(shifted, { { h[1][1] + shift, h[1][2] + shift }, h[2] })
+            end
+          end
+          return prefix .. text, shifted
+        end
+        return entry
+      end
+    end
+
+    builtin.find_files(opts)
+  end
+
   vim.keymap.set('n', '<leader>sh', builtin.help_tags, { desc = '[S]earch [H]elp' })
   vim.keymap.set('n', '<leader>sk', builtin.keymaps, { desc = '[S]earch [K]eymaps' })
-  vim.keymap.set('n', '<leader>sf', builtin.find_files, { desc = '[S]earch [F]iles' })
-  vim.keymap.set('n', '<leader>sF', function() builtin.find_files { hidden = true, no_ignore = true } end, { desc = '[S]earch [F]iles (including hidden)' })
+  vim.keymap.set('n', '<leader>sf', function() find_files_with_git() end, { desc = '[S]earch [F]iles' })
+  vim.keymap.set('n', '<leader>sF', function() find_files_with_git { hidden = true, no_ignore = true } end, { desc = '[S]earch [F]iles (including hidden)' })
   vim.keymap.set('n', '<leader>ss', builtin.builtin, { desc = '[S]earch [S]elect Telescope' })
   vim.keymap.set({ 'n', 'v' }, '<leader>sw', builtin.grep_string, { desc = '[S]earch current [W]ord' })
   vim.keymap.set('n', '<leader>sg', builtin.live_grep, { desc = '[S]earch by [G]rep' })
