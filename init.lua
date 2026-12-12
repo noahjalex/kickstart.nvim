@@ -1076,6 +1076,9 @@ do
     vim.lsp.config(name, server)
     vim.lsp.enable(name)
   end
+
+  -- Use system/user-managed zls (e.g. ~/.local/bin/zls) so dev Zig builds aren't shadowed by Mason's tagged release.
+  if vim.fn.executable 'zls' == 1 then vim.lsp.enable 'zls' end
 end
 
 -- ============================================================
